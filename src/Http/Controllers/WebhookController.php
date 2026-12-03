@@ -12,6 +12,7 @@ use BillKit\Laravel\Subscription;
 use BillKit\Model\Event;
 use BillKit\Model\Subscription as SubscriptionObject;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -23,6 +24,12 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  * cancel / pause / resume / reactivate / trial / past_due / plan-change, and
  * the coupon and payment-method changes through the object's ``discount``
  * and ``payment_method``.
+ *
+ * ``customer.deleted`` clears ``billkit_customer_id`` on the billable that
+ * held it: the customer is gone from the API (a console delete, a GDPR
+ * purge), so every call made with the old id would fail, and the next
+ * checkout has to create a new one. The local subscription rows are kept as
+ * history.
  *
  * Deliveries are not ordered: each is retried on its own schedule, so a
  * ``subscription.updated`` from hours ago can land after the
@@ -56,6 +63,12 @@ final class WebhookController
             $synced = $this->syncSubscription($event->data, $payload['created'] ?? null);
             if ($synced !== null) {
                 event(new SubscriptionSynced($synced, $event));
+            }
+        } elseif (($event->type ?? '') === 'customer.deleted') {
+            $data = $payload['data'] ?? null;
+            $customerId = is_array($data) ? ($data['id'] ?? null) : null;
+            if (is_string($customerId) && $customerId !== '') {
+                self::forgetCustomer($customerId);
             }
         }
 
@@ -94,6 +107,26 @@ final class WebhookController
         }
         $created = is_int($created) ? $created : null;
 
+        // A subscription's first events arrive together (a trial checkout
+        // emits subscription.created and subscription.trial_started in one
+        // write), and BillKit delivers two at a time to an endpoint. While
+        // the row does not exist yet, the lock below has nothing to lock, so
+        // both deliveries take the insert path and the second hits the
+        // unique index on billkit_id (MySQL reports the same race as a
+        // deadlock). Running the transaction again then finds the row the
+        // other delivery committed and takes the update path, watermark and
+        // all, instead of answering 500 and running every WebhookReceived
+        // listener a second time on BillKit's retry.
+        try {
+            return $this->syncSubscriptionOnce($id, $data, $created);
+        } catch (UniqueConstraintViolationException) {
+            return $this->syncSubscriptionOnce($id, $data, $created);
+        }
+    }
+
+    private function syncSubscriptionOnce(string $id, SubscriptionObject $data, ?int $created): ?Subscription
+    {
+        // Two attempts: Laravel reruns the closure on a deadlock.
         return (new Subscription())->getConnection()->transaction(function () use ($id, $data, $created): ?Subscription {
             /** @var Subscription|null $existing */
             $existing = Subscription::query()->where('billkit_id', $id)->lockForUpdate()->first();
@@ -123,7 +156,7 @@ final class WebhookController
             }
 
             return $subscription->syncFromApi($data);
-        });
+        }, 2);
     }
 
     /** The row has already applied an event strictly newer than this one. */
@@ -132,6 +165,24 @@ final class WebhookController
         $watermark = $subscription->last_event_created;
 
         return $created !== null && $watermark !== null && $created < $watermark;
+    }
+
+    /**
+     * Clear a deleted BillKit customer's id from every billable holding it.
+     */
+    private static function forgetCustomer(string $customerId): void
+    {
+        $model = config('billkit.model');
+        if (! is_string($model) || ! class_exists($model)) {
+            return;
+        }
+        $instance = new $model();
+        if (! $instance instanceof Model) {
+            return;
+        }
+        foreach ($instance->newQuery()->where('billkit_customer_id', $customerId)->get() as $billable) {
+            $billable->forceFill(['billkit_customer_id' => null])->save();
+        }
     }
 
     /**

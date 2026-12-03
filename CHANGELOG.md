@@ -10,6 +10,22 @@ Versioned independently of the other SDKs; requires `billkit-eu/billkit-php`.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-03
+
+### Fixed
+- A `customer.deleted` webhook clears `billkit_customer_id` on the billable
+  that held it. The customer is gone from the API after a console delete or a
+  GDPR purge, so `checkout()` and the other customer helpers failed on the
+  old id until the column was cleared by hand; the next checkout now creates
+  a new customer. Subscribe your endpoint to `customer.deleted`.
+- Two webhooks for a new subscription delivered at the same moment (a trial
+  checkout emits `subscription.created` and `subscription.trial_started`
+  together) no longer make one of them fail on the unique `billkit_id` index
+  with a 500, which ran your `WebhookReceived` listeners a second time on
+  BillKit's retry. The losing delivery reruns and updates the row instead.
+- `AGENTS.md` no longer tells you to exclude the webhook route from CSRF: it
+  is registered outside the `web` group, so CSRF never applies.
+
 ## [1.0.0] - 2026-10-14
 
 The first stable release, and a deliberate break from 0.x. It requires
@@ -463,7 +479,8 @@ First public release.
   emergency logger rather than turning a logging typo into a 500 on every
   request that touches billing.
 
-[Unreleased]: https://github.com/billkit-eu/billkit-laravel/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/billkit-eu/billkit-laravel/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/billkit-eu/billkit-laravel/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/billkit-eu/billkit-laravel/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/billkit-eu/billkit-laravel/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/billkit-eu/billkit-laravel/compare/v0.7.0...v0.8.0

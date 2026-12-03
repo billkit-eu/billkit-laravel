@@ -296,7 +296,9 @@ None of these three touches the local `Subscription` row, unlike `swap()` or
 ## Webhooks
 
 The package registers `POST /billkit/webhook` (signature-verified) and keeps
-`Subscription` rows in sync. Point a BillKit webhook endpoint at that URL and set
+`Subscription` rows in sync from `subscription.*` events. A `customer.deleted`
+event clears `billkit_customer_id` on the billable that held it, so the next
+checkout creates a new customer instead of failing on the deleted one. Point a BillKit webhook endpoint at that URL and set
 `BILLKIT_WEBHOOK_SECRET`. Three Laravel events are the extension points:
 
 | Event | When | Carries |

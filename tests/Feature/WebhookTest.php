@@ -365,4 +365,98 @@ final class WebhookTest extends TestCase
         self::assertNull($sub->paymentMethodType());
         self::assertNull($sub->cardLastFour());
     }
+
+    public function test_customer_deleted_clears_the_billable_customer_id(): void
+    {
+        $deleted = $this->makeUser();
+        $deleted->forceFill(['billkit_customer_id' => 'cus_gone'])->save();
+        $other = $this->makeUser();
+        $other->forceFill(['billkit_customer_id' => 'cus_kept'])->save();
+
+        Event::fake([WebhookReceived::class, WebhookHandled::class]);
+        $this->postWebhook([
+            'id' => 'evt_del',
+            'object' => 'event',
+            'type' => 'customer.deleted',
+            'created' => time(),
+            'livemode' => false,
+            'data' => ['id' => 'cus_gone', 'object' => 'customer', 'deleted' => true],
+            'previous_attributes' => null,
+        ])->assertOk();
+
+        self::assertNull($deleted->fresh()?->billkit_customer_id);
+        self::assertFalse($deleted->fresh()?->hasBillKitId() ?? true);
+        self::assertSame('cus_kept', $other->fresh()?->billkit_customer_id);
+        Event::assertDispatched(WebhookReceived::class);
+        Event::assertDispatched(WebhookHandled::class);
+    }
+
+    public function test_customer_deleted_for_an_unknown_customer_is_a_no_op(): void
+    {
+        $user = $this->makeUser();
+        $user->forceFill(['billkit_customer_id' => 'cus_mine'])->save();
+
+        $this->postWebhook([
+            'id' => 'evt_del2',
+            'object' => 'event',
+            'type' => 'customer.deleted',
+            'created' => time(),
+            'livemode' => false,
+            'data' => ['id' => 'cus_someone_else', 'object' => 'customer'],
+            'previous_attributes' => null,
+        ])->assertOk();
+
+        self::assertSame('cus_mine', $user->fresh()?->billkit_customer_id);
+    }
+
+    public function test_a_concurrent_first_insert_is_retried_not_answered_with_a_500(): void
+    {
+        $user = $this->makeUser();
+        $user->forceFill(['billkit_customer_id' => 'cus_race'])->save();
+
+        // Stand in for the other delivery: the first time this delivery is
+        // about to insert the row, one with the same billkit_id appears, so
+        // the insert hits the unique index exactly as the second of two
+        // concurrent deliveries does.
+        $raced = false;
+        Subscription::creating(static function () use (&$raced): void {
+            if ($raced) {
+                return;
+            }
+            $raced = true;
+            \Illuminate\Support\Facades\DB::table('billkit_subscriptions')->insert([
+                'billkit_id' => 'sub_race',
+                'type' => 'default',
+                'status' => 'trialing',
+            ]);
+        });
+
+        $now = time();
+        $this->postWebhook([
+            'id' => 'evt_race',
+            'object' => 'event',
+            'type' => 'subscription.trial_started',
+            'created' => $now,
+            'livemode' => false,
+            'data' => [
+                'id' => 'sub_race',
+                'object' => 'subscription',
+                'customer_id' => 'cus_race',
+                'price_id' => 'price_1',
+                'status' => 'trialing',
+                'renewal_state' => 'auto_renew',
+                'cancel_at_period_end' => false,
+                'current_period_start' => $now,
+                'current_period_end' => $now + 2_592_000,
+            ],
+            'previous_attributes' => null,
+        ])->assertOk();
+
+        self::assertTrue($raced);
+        self::assertSame(1, Subscription::query()->where('billkit_id', 'sub_race')->count());
+        $row = Subscription::query()->where('billkit_id', 'sub_race')->first();
+        self::assertNotNull($row);
+        self::assertSame('trialing', $row->status);
+        self::assertSame($user->getKey(), $row->billable_id);
+    }
 }
