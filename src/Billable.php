@@ -52,7 +52,10 @@ trait Billable
      * Create a BillKit customer for this model and persist its id.
      *
      * ``email`` / ``name`` fall back to the model's own attributes;
-     * ``country_code`` and ``metadata`` are passed through.
+     * ``country_code``, ``address`` and ``metadata`` are passed through.
+     * ``address`` is the postal address printed on the customer's invoices:
+     * ``line1``, ``line2``, ``city``, ``postal_code`` and ``state``, each
+     * optional. It has no country member; ``country_code`` is its country.
      *
      * @param array<string, mixed> $options
      */
@@ -62,6 +65,7 @@ trait Billable
             'email' => $options['email'] ?? $this->getAttribute('email'),
             'name' => $options['name'] ?? $this->getAttribute('name'),
             'country_code' => $options['country_code'] ?? null,
+            'address' => $options['address'] ?? null,
             'metadata' => $options['metadata'] ?? null,
         ], static fn ($v): bool => $v !== null);
 
@@ -102,6 +106,30 @@ trait Billable
     public function asBillKitCustomer(): Customer
     {
         return $this->billkitClient()->customers->retrieve($this->billkitIdOrFail());
+    }
+
+    /**
+     * Update this model's BillKit customer, Cashier's ``updateStripeCustomer()``.
+     *
+     * ``$options`` is the API's update body, sent as given: ``email``,
+     * ``name``, ``country_code``, ``metadata`` and ``address``. Fields you
+     * leave out are left alone. ``address`` replaces the stored address
+     * whole, so a member left out of it is cleared; ``'address' => null``
+     * clears it, as ``'name' => null`` clears the name. Invoices already
+     * issued keep the address they were issued with.
+     *
+     * Nothing is copied from the model: like Cashier, this sends what you
+     * pass, so a changed ``email`` column reaches BillKit only when you say so.
+     *
+     * @param array<string, mixed> $options
+     */
+    public function updateBillKitCustomer(array $options = []): Customer
+    {
+        return $this->billkitClient()->customers->update(
+            $this->billkitIdOrFail(),
+            array_diff_key($options, ['idempotency_key' => null]),
+            self::requestOptions($options),
+        );
     }
 
     /**
@@ -324,9 +352,13 @@ trait Billable
      * unconfirmed charge lapse. The secret is only on this response. Terminal
      * state arrives via the same webhooks as a hosted charge.
      *
-     * Options are those of {@see self::checkoutCharge()}. ``success_url`` is
-     * still needed: a card that asks for 3-D Secure or a bank redirect leaves
-     * the page and comes back to it.
+     * Options are those of {@see self::checkoutCharge()}, plus
+     * ``payment_methods``: the methods the buyer may pick from, such as
+     * ``['creditcard', 'ideal']`` to leave out ``banktransfer``, which settles
+     * in days. Omitted, every method your account takes is offered. The API
+     * refuses it on a hosted charge. ``success_url`` is still needed: a card
+     * that asks for 3-D Secure or a bank redirect leaves the page and comes
+     * back to it.
      *
      * @param int                  $amountCents amount to charge, in the currency's minor unit
      * @param string               $currency    ISO-4217 code, e.g. ``EUR``
@@ -371,6 +403,9 @@ trait Billable
             // $amountCents + tax, so the returned object's amount_cents is
             // larger than the one passed in; it is always what was charged.
             'tax_behavior' => $options['tax_behavior'] ?? null,
+            // Embedded only; forwarded from either method so a hosted charge
+            // that names it gets the API's own 400 rather than a silent drop.
+            'payment_methods' => $options['payment_methods'] ?? null,
             'metadata' => $options['metadata'] ?? null,
         ], static fn ($v): bool => $v !== null);
     }
@@ -414,6 +449,31 @@ trait Billable
         $key = $options['idempotency_key'] ?? null;
 
         return is_string($key) && $key !== '' ? ['idempotency_key' => $key] : [];
+    }
+
+    /**
+     * Cancel a one-shot payment nobody has paid yet, and return it.
+     *
+     * For an order abandoned on your side. An embedded payment the buyer has
+     * not confirmed is canceled at once, and the payment element refuses to
+     * confirm it. A payment that exists at Mollie (every hosted one, and an
+     * embedded one the buyer has confirmed) is canceled there first, which
+     * Mollie allows only until the payer starts paying; after that the API
+     * answers ``409 state_conflict`` with reason ``payment_not_cancelable``,
+     * thrown as ``ConflictException``, and nothing changes. Canceling one you
+     * already canceled returns it unchanged. A paid one is refunded instead,
+     * with {@see self::refundOneShot()}.
+     *
+     * The returned payment is ``canceled`` with ``canceled_at`` set, and the
+     * ``one_shot_payment.canceled`` webhook fires. ``idempotency_key`` is
+     * sent as the request's key. Like {@see self::refundOneShot()}, this does
+     * not check that the payment belongs to this model.
+     *
+     * @param array<string, mixed> $options
+     */
+    public function cancelOneShot(string $oneShotPaymentId, array $options = []): OneShotPayment
+    {
+        return $this->billkitClient()->oneShotPayments->cancel($oneShotPaymentId, [], self::requestOptions($options));
     }
 
     /**

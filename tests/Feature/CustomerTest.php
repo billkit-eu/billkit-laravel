@@ -25,6 +25,53 @@ final class CustomerTest extends TestCase
         self::assertSame('Ada Lovelace', $body['name']);
     }
 
+    public function test_create_customer_passes_the_address_through(): void
+    {
+        $this->http->stage(200, ['id' => 'cus_1', 'object' => 'customer']);
+
+        $address = ['line1' => 'Damrak 1', 'postal_code' => '1012 LG', 'city' => 'Amsterdam'];
+        $this->makeUser()->createAsBillKitCustomer(['country_code' => 'NL', 'address' => $address]);
+
+        $body = $this->http->bodyOf($this->http->lastRequest());
+        self::assertSame($address, $body['address']);
+        self::assertSame('NL', $body['country_code']);
+    }
+
+    public function test_update_customer_sends_the_body_as_given(): void
+    {
+        $this->http->stage(200, ['id' => 'cus_1', 'object' => 'customer', 'address' => ['city' => 'Utrecht']]);
+
+        $user = $this->makeUser();
+        $user->forceFill(['billkit_customer_id' => 'cus_1'])->save();
+
+        $customer = $user->updateBillKitCustomer(['address' => ['city' => 'Utrecht'], 'idempotency_key' => 'move-7']);
+
+        self::assertSame('cus_1', $customer->id);
+        $request = $this->http->lastRequest();
+        self::assertSame('POST', $request->getMethod());
+        self::assertStringEndsWith('/v1/customers/cus_1', (string) $request->getUri());
+        self::assertSame(['address' => ['city' => 'Utrecht']], $this->http->bodyOf($request));
+        self::assertSame('move-7', $request->getHeaderLine('Idempotency-Key'));
+    }
+
+    /**
+     * The PHP client strips null values from a body, which would turn
+     * "clear the address" into an empty update that changes nothing.
+     */
+    public function test_update_customer_with_a_null_address_sends_the_null(): void
+    {
+        $this->http->stage(200, ['id' => 'cus_1', 'object' => 'customer', 'address' => null]);
+
+        $user = $this->makeUser();
+        $user->forceFill(['billkit_customer_id' => 'cus_1'])->save();
+
+        $user->updateBillKitCustomer(['address' => null]);
+
+        $body = $this->http->bodyOf($this->http->lastRequest());
+        self::assertArrayHasKey('address', $body);
+        self::assertNull($body['address']);
+    }
+
     public function test_create_or_get_reuses_existing_customer_without_a_call(): void
     {
         $user = $this->makeUser();

@@ -184,6 +184,45 @@ final class OneShotTest extends TestCase
         self::assertSame('https://www.mollie.com/checkout/one/xyz', $response->headers->get('Location'));
     }
 
+    public function test_cancel_one_shot_posts_to_the_cancel_route_with_no_body(): void
+    {
+        $this->http->stage(200, [
+            'id' => 'osp_1',
+            'object' => 'one_shot_payment',
+            'status' => 'canceled',
+            'canceled_at' => 1_796_000_000,
+        ]);
+
+        $payment = $this->makeUser()->cancelOneShot('osp_1', ['idempotency_key' => 'order-42-cancel']);
+
+        self::assertSame('canceled', $payment->status);
+        self::assertSame(1_796_000_000, $payment->canceled_at);
+        self::assertCount(1, $this->http->requests);
+        $request = $this->http->requests[0];
+        self::assertSame('POST', $request->getMethod());
+        self::assertStringEndsWith('/v1/checkout/one_shot/osp_1/cancel', (string) $request->getUri());
+        self::assertSame([], $this->http->bodyOf($request));
+        self::assertSame('order-42-cancel', $request->getHeaderLine('Idempotency-Key'));
+    }
+
+    public function test_checkout_charge_embedded_forwards_payment_methods(): void
+    {
+        $this->http
+            ->stage(200, ['id' => 'cus_1', 'object' => 'customer'])
+            ->stage(200, ['id' => 'osp_e', 'object' => 'one_shot_payment', 'payment_methods' => ['creditcard', 'ideal']]);
+
+        $this->makeUser()->checkoutChargeEmbedded(1999, 'EUR', [
+            'success_url' => 'https://app.test/ok',
+            'payment_methods' => ['creditcard', 'ideal'],
+        ]);
+
+        $customerBody = $this->http->bodyOf($this->http->requests[0]);
+        self::assertArrayNotHasKey('payment_methods', $customerBody);
+        $body = $this->http->bodyOf($this->http->requests[1]);
+        self::assertSame(['creditcard', 'ideal'], $body['payment_methods']);
+        self::assertSame('embedded', $body['ui_mode']);
+    }
+
     public function test_refund_one_shot_delegates_to_refunds_api(): void
     {
         $this->http->stage(200, ['id' => 're_1', 'object' => 'refund', 'status' => 'pending']);

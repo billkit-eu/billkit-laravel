@@ -10,6 +10,28 @@ Versioned independently of the other SDKs; requires `billkit-eu/billkit-php`.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-09
+
+Requires `billkit-eu/billkit-php` ^1.3, which carries the API calls below.
+
+### Added
+- `updateBillKitCustomer($options)`, Cashier's `updateStripeCustomer()`:
+  sends the API's customer update body as given (`email`, `name`,
+  `country_code`, `metadata`, `address`) and returns the `Customer`.
+  `'address' => null` clears the address.
+- `address` option on `createAsBillKitCustomer()`, and so on every method
+  that may create the customer first (`checkout()`, `checkoutCharge()`,
+  `checkoutChargeEmbedded()`): `line1`, `line2`, `city`, `postal_code` and
+  `state`, printed on the customer's invoices. There is no country member;
+  `country_code` is the address's country.
+- `cancelOneShot($id, $options)`: cancels a one-shot nobody has paid yet,
+  over `POST /v1/checkout/one_shot/{id}/cancel`, and returns the
+  `OneShotPayment` with `canceled_at` set. A payment the payer has started
+  paying throws `ConflictException` (`409 state_conflict`, reason
+  `payment_not_cancelable`) and is left as it was.
+- `payment_methods` option on `checkoutChargeEmbedded()`: the methods the
+  buyer may pick from, such as `['creditcard', 'ideal']`.
+
 ## [1.0.1] - 2026-12-03
 
 ### Fixed
@@ -479,7 +501,8 @@ First public release.
   emergency logger rather than turning a logging typo into a 500 on every
   request that touches billing.
 
-[Unreleased]: https://github.com/billkit-eu/billkit-laravel/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/billkit-eu/billkit-laravel/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/billkit-eu/billkit-laravel/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/billkit-eu/billkit-laravel/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/billkit-eu/billkit-laravel/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/billkit-eu/billkit-laravel/compare/v0.8.0...v0.9.0

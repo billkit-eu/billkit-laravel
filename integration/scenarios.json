@@ -1,6 +1,6 @@
 {
   "$comment": "Machine-readable scenario matrix every SDK integration suite must cover. See SCENARIOS.md for the rationale and for how to add one. Each suite asserts it implements every scenario in ITS OWN family, so adding an entry fails the other SDKs in that family until they catch up. Families: 'server' (node/python/php), 'browser' (js/react), 'framework' (laravel).",
-  "version": 12,
+  "version": 13,
   "families": {
     "server": ["node", "python", "php"],
     "browser": ["js", "react"],
@@ -34,6 +34,8 @@
     { "id": "filters.expand", "family": "server", "group": "filters", "summary": "?expand= attaches the named relation on a list AND on a retrieve, resolved per page rather than per row, and an unknown relation is the invalid-request exception rather than a silent no-op." },
 
     { "id": "customers.vat_number_clear", "family": "server", "group": "customers", "summary": "customers.set_vat_number stores a registration, and passing vat_number as an explicit null CLEARS it. The one body where null is a value: stripping it would send an empty body the API reads as 'leave it alone'." },
+    { "id": "customers.address_round_trip", "family": "server", "group": "customers", "summary": "A customer created with address {line1, city, postal_code} reads every member back on create and on retrieve, the members not sent as null and a whitespace-only member stored as null; a customer created without one reads address null. An update with a new address replaces it whole, so a member left out is cleared. A line break in a member is the invalid-request exception naming param address.line1. There is no address.country: country_code stays the only country." },
+    { "id": "customers.address_clear", "family": "server", "group": "customers", "summary": "customers.update with address as an explicit null clears the address (it reads back null), and an update that omits address leaves it alone. Like crud.nullable_fields_clear, the explicit null is the part that differs per SDK." },
 
     { "id": "safety.purge_requires_confirmation", "family": "server", "group": "safety", "summary": "customers.purge without the explicit confirmation argument fails locally and sends no request at all; with it, the purge answers exactly the marker {id, object: customer, deleted: true, purged: true} (not the customer) and the customer 404s afterwards." },
 
@@ -43,6 +45,7 @@
     { "id": "routes.event_types", "family": "server", "group": "routes", "summary": "webhook_endpoints.list_event_types returns the deliverable-event catalogue plus the wildcard, and a type it names is accepted as enabled_events." },
     { "id": "routes.tenant_billing_profile", "family": "server", "group": "routes", "summary": "tenant billing profile, with a LIVE-mode key (a test-mode key may not write this tenant-level setting): set country_code + vat_id + city, read it back, then changing or clearing the stored vat_id is refused (400 parameter_invalid on vat_id, reason vat_id_locked) and writes nothing, while omitting vat_id still lets city change." },
     { "id": "routes.ping", "family": "server", "group": "routes", "summary": "client ping answers object ping, mode test and the tenant_id of the key's account; a key scoped to one resource still answers it (the one route that needs no scope), and an unknown key maps to the authentication exception." },
+    { "id": "routes.api_key_current", "family": "server", "group": "routes", "summary": "api_keys.retrieve_current answers object api_key.current with the calling key's id, prefix, label, livemode false and its scopes, for a key minted with one narrow scope that holds no api_keys:read. A key can always describe itself and nothing else." },
 
     { "id": "pagination.has_more", "family": "server", "group": "pagination", "summary": "limit < N yields has_more and an exactly-limit-long page." },
     { "id": "pagination.auto_iter", "family": "server", "group": "pagination", "summary": "Auto-paging iterator yields every row exactly once." },
@@ -83,6 +86,11 @@
     { "id": "methods.recurring_vocabulary", "family": "server", "group": "methods", "summary": "Every mandate-MINTING method is accepted as payment_method on checkout create, and three are refused: directdebit, which a price may offer but which can never be a first payment, plus bancontact and banktransfer, which are not recurring methods at all. Pins the SDK's checkout union to the server's RecurringMethod and to the narrower set the service will actually start a checkout with." },
     { "id": "methods.one_shot_vocabulary", "family": "server", "group": "methods", "summary": "Every method a one-off charge may use is accepted as payment_method on one_shot create (and read back as payment_method), including banktransfer, and two are refused: directdebit, which only collects renewals over a mandate another method minted, and the retired giropay. Pins the SDK's wider one-shot union to the server's OneShotMethod." },
     { "id": "methods.banktransfer_settles_in_days", "family": "server", "group": "methods", "summary": "A banktransfer one-shot comes back with an expires_at a fortnight out, not minutes: the payer is handed bank details and pays on their own schedule, so pending is not a failure and not something to poll." },
+    
+    { "id": "one_shot.cancel", "family": "server", "group": "one_shot", "summary": "one_shot_payments.cancel on an embedded one-shot nobody has confirmed answers it canceled with an integer canceled_at, a retrieve agrees, a repeat cancel returns it unchanged (same canceled_at), and a one_shot_payment.canceled event names it. A hosted one-shot the provider will not cancel maps to the conflict exception with code state_conflict and reason payment_not_cancelable, and stays open with canceled_at null. An unknown id is the not-found exception." },
+    { "id": "one_shot.payment_methods_allowlist", "family": "server", "group": "one_shot", "summary": "An embedded one-shot created with payment_methods [creditcard, ideal] reads that list back on create and on retrieve; one created without it reads payment_methods null. payment_methods on a hosted one-shot, and a list that repeats a method, are each the invalid-request exception naming param payment_methods." },
+    
+    { "id": "objects.created_by", "family": "server", "group": "objects", "summary": "A customer, product, price, webhook endpoint and checkout session created with a labelled key minted by api_keys.create each carry created_by {type: api_key, id: that key's ak_ id, name: its label}, on create and on retrieve, and the minted key reads partner null." },
 
     { "id": "element.mount", "family": "browser", "group": "element", "summary": "The iframe mounts at the configured origin+path and the client_secret is never in the URL." },
     { "id": "element.handshake", "family": "browser", "group": "element", "summary": "init is posted only after the iframe's ready, targeted at the exact origin, carrying a REAL client_secret, the session id parsed from it, and the loader's protocol version." },

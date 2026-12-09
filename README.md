@@ -86,6 +86,29 @@ lets VAT apply to the **first** charge: on the hosted flow the buyer only
 reaches a country-collecting page after the charge exists. It is stored on the
 customer when they have no country yet, and never overwrites one they do.
 
+### The customer's address
+
+A business buyer's invoice has to carry their address. Pass it when the
+customer is created, or update it later; there is no country member, because
+the customer's `country_code` is the address's country:
+
+```php
+$user->createAsBillKitCustomer([
+    'country_code' => 'NL',
+    'address' => ['line1' => 'Damrak 1', 'postal_code' => '1012 LG', 'city' => 'Amsterdam'],
+]);
+
+$user->updateBillKitCustomer([
+    'address' => ['line1' => 'Keizersgracht 2', 'postal_code' => '1015 CJ', 'city' => 'Amsterdam'],
+]);
+$user->updateBillKitCustomer(['address' => null]);   // clears it
+```
+
+`address` is also read by `checkout()` and the one-shot methods when they
+create the customer first. On update it replaces the stored address whole, so
+send every member you want to keep. An invoice already issued keeps the
+address it was issued with.
+
 Catalog work has no Cashier-shaped equivalent, so reach for the underlying PHP
 client through the `billkit()` helper. Retiring a price, for example, is an
 archive rather than a delete: the price keeps its id and stays readable, because
@@ -127,6 +150,23 @@ $payment = $request->user()->checkoutChargeEmbedded(1999, 'EUR', [
 
 return view('pay', ['clientSecret' => $payment->client_secret]);
 ```
+
+`payment_methods` narrows the methods the buyer may pick from, for example
+`['creditcard', 'ideal']` to leave out `banktransfer`, which settles in days.
+It applies to the embedded charge only; the API refuses it on a hosted one.
+
+To cancel a one-shot nobody has paid yet (an order abandoned on your side):
+
+```php
+$payment = $user->cancelOneShot('osp_123');   // status canceled, canceled_at set
+```
+
+An embedded payment the buyer has not confirmed is canceled at once. One that
+exists at Mollie is canceled there first, which Mollie allows only until the
+payer starts paying; after that `cancelOneShot()` throws `ConflictException`
+(`409 state_conflict`, reason `payment_not_cancelable`) and nothing changes.
+Canceling one you already canceled returns it unchanged. The
+`one_shot_payment.canceled` webhook fires on a cancel.
 
 Refunds, within the charge's `refund_window_days`:
 
