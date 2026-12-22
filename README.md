@@ -168,6 +168,33 @@ payer starts paying; after that `cancelOneShot()` throws `ConflictException`
 Canceling one you already canceled returns it unchanged. The
 `one_shot_payment.canceled` webhook fires on a cancel.
 
+To check something about a card or PayPal payment before taking the money,
+hold it with `'capture_mode' => 'manual'` and capture it later:
+
+```php
+$checkout = $user->checkoutCharge(2500, 'EUR', 'creditcard', [
+    'capture_mode' => 'manual',
+]);
+
+// on the one_shot_payment.authorized webhook (payer_country, card_country
+// and capture_before are set on the payment):
+$user->captureOneShot('osp_123');                            // full
+$user->captureOneShot('osp_123', ['amount_cents' => 1500]);  // partial; the rest is released
+$user->cancelOneShot('osp_123');                             // or release the hold
+```
+
+A payment is captured once: repeating the same capture returns it unchanged,
+and another amount throws `ConflictException` (reason
+`payment_not_capturable`). It becomes `paid`, invoiced for what was captured,
+on `one_shot_payment.succeeded`; after a partial capture its `amount_cents` is
+the captured amount and `amount_authorized_cents` the authorization. A hold
+neither captured nor released before `capture_before` lapses, and the payment
+ends `expired` with `one_shot_payment.failed`. A capture that fails after the
+provider accepted it fires `one_shot_payment.capture_failed` and leaves the
+payment held: capture again or cancel. The provider releases a hold
+asynchronously, so `cancelOneShot()` may return it still `authorized`, with
+`one_shot_payment.canceled` to follow.
+
 Refunds, within the charge's `refund_window_days`:
 
 ```php

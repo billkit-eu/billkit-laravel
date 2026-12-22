@@ -102,7 +102,11 @@ final class LaravelHarness
         return $candidate;
     }
 
-    /** Flip a fake payment to a terminal status at the in-process fake Mollie. */
+    /**
+     * Move a fake payment to a status at the in-process fake Mollie.
+     * `authorized` holds a payment created with `'capture_mode' => 'manual'`,
+     * as Mollie does once the card is authorized.
+     */
     public static function settle(string $paymentId, string $status = 'paid'): void
     {
         [$code, $body] = self::postJson('/v1/console/auth/_test/mollie/settle', [
@@ -112,6 +116,29 @@ final class LaravelHarness
         if ($code !== 200) {
             throw new \RuntimeException("mollie settle failed: {$code} {$body}");
         }
+    }
+
+    /**
+     * Process every pending capture on a held fake payment, as Mollie does
+     * some time after accepting it: `succeeded` pays the payment, for a
+     * partial capture too. Returns every capture on the payment afterwards,
+     * so a spec can count them; the API answers 400 when nothing is pending.
+     *
+     * @return array{settled: list<string>, captures: list<array{id: string, status: string, amount: array{currency: string, value: string}}>}
+     */
+    public static function settleCapture(string $providerPaymentId, string $status = 'succeeded'): array
+    {
+        [$code, $body] = self::postJson('/v1/console/auth/_test/mollie/settle_capture', [
+            'payment_id' => $providerPaymentId,
+            'status' => $status,
+        ]);
+        if ($code !== 200) {
+            throw new \RuntimeException("mollie settle_capture failed: {$code} {$body}");
+        }
+        /** @var array{settled: list<string>, captures: list<array{id: string, status: string, amount: array{currency: string, value: string}}>} $decoded */
+        $decoded = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+
+        return $decoded;
     }
 
     /**

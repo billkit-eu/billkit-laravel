@@ -316,7 +316,11 @@ trait Billable
      *
      * Options: ``success_url`` / ``cancel_url`` (else config defaults; a
      * route name or an absolute URL), ``description``, ``refund_window_days``, ``tax_behavior``, ``metadata``,
-     * ``idempotency_key``. ``metadata`` is attached to the payment only, never
+     * ``capture_mode``, ``idempotency_key``. ``'capture_mode' => 'manual'``
+     * holds the money instead of taking it (``creditcard`` and ``paypal``
+     * only): the payment stops at ``authorized`` and you take it with
+     * {@see self::captureOneShot()} or release it with
+     * {@see self::cancelOneShot()}. ``metadata`` is attached to the payment only, never
      * to the customer. ``email``/``name``/``country_code`` are used only when a
      * BillKit customer must be created for this model.
      *
@@ -406,6 +410,9 @@ trait Billable
             // Embedded only; forwarded from either method so a hosted charge
             // that names it gets the API's own 400 rather than a silent drop.
             'payment_methods' => $options['payment_methods'] ?? null,
+            // 'manual' holds the money until captureOneShot(); the API
+            // refuses it for a method that cannot be held.
+            'capture_mode' => $options['capture_mode'] ?? null,
             'metadata' => $options['metadata'] ?? null,
         ], static fn ($v): bool => $v !== null);
     }
@@ -465,7 +472,14 @@ trait Billable
      * with {@see self::refundOneShot()}.
      *
      * The returned payment is ``canceled`` with ``canceled_at`` set, and the
-     * ``one_shot_payment.canceled`` webhook fires. ``idempotency_key`` is
+     * ``one_shot_payment.canceled`` webhook fires. On a held payment
+     * (``'capture_mode' => 'manual'``, ``authorized``) it releases the hold
+     * instead, which Mollie does asynchronously: the payment may come back
+     * still ``authorized``, and turns ``canceled`` with the webhook once
+     * Mollie confirms. While its capture is being processed or has
+     * succeeded, for two minutes after one was asked for, or when Mollie
+     * refuses the release, it throws the same ``payment_not_cancelable``
+     * conflict and the money stays held. ``idempotency_key`` is
      * sent as the request's key. Like {@see self::refundOneShot()}, this does
      * not check that the payment belongs to this model.
      *
@@ -474,6 +488,45 @@ trait Billable
     public function cancelOneShot(string $oneShotPaymentId, array $options = []): OneShotPayment
     {
         return $this->billkitClient()->oneShotPayments->cancel($oneShotPaymentId, [], self::requestOptions($options));
+    }
+
+    /**
+     * Capture a one-shot payment created with ``'capture_mode' => 'manual'``,
+     * and return it.
+     *
+     * Only an ``authorized`` payment can be captured: the payer has paid and
+     * the money is held, which the ``one_shot_payment.authorized`` webhook
+     * tells you. Without ``amount_cents`` the full amount is captured; with
+     * it (more than 0, at most the authorized amount) only that much, and the
+     * rest of the hold is released: a payment is captured once. The payment
+     * comes back usually still ``authorized`` while the capture is
+     * processed, and becomes ``paid``, invoiced for what was captured, when
+     * ``one_shot_payment.succeeded`` fires. Capture before
+     * ``capture_before``, or release the hold with
+     * {@see self::cancelOneShot()}.
+     *
+     * Capturing one you already captured, for the same amount, returns it
+     * unchanged. Another amount, or a payment that is not an authorized
+     * manual one, throws ``ConflictException`` (``409 state_conflict``,
+     * reason ``payment_not_capturable``). An unknown option is a 400. A
+     * capture the provider accepts and later fails fires
+     * ``one_shot_payment.capture_failed`` and leaves the payment held: capture
+     * again or cancel. ``idempotency_key`` is sent as the
+     * request's key. Like {@see self::refundOneShot()}, this does not check
+     * that the payment belongs to this model.
+     *
+     * @param array<string, mixed> $options ``amount_cents``, ``idempotency_key``
+     */
+    public function captureOneShot(string $oneShotPaymentId, array $options = []): OneShotPayment
+    {
+        // Everything but the key goes through, so a mistyped option is the API's
+        // 400 and never a silent capture of the full amount.
+        $params = array_diff_key($options, ['idempotency_key' => null]);
+        if (($params['amount_cents'] ?? null) === null) {
+            unset($params['amount_cents']);
+        }
+
+        return $this->billkitClient()->oneShotPayments->capture($oneShotPaymentId, $params, self::requestOptions($options));
     }
 
     /**

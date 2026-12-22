@@ -10,6 +10,32 @@ Versioned independently of the other SDKs; requires `billkit-eu/billkit-php`.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
+Requires `billkit-eu/billkit-php` ^1.4, which carries the API calls below.
+
+### Added
+- `captureOneShot($id, $options)`: captures a one-shot created with
+  `'capture_mode' => 'manual'`, over
+  `POST /v1/checkout/one_shot/{id}/capture`, and returns the
+  `OneShotPayment`. Without `amount_cents` the full amount is captured and no
+  body is sent; with it, only that much, and the rest of the hold is released.
+  A payment that is not an authorized manual one, or another amount than a
+  capture already asked for, throws `ConflictException` (`409
+  state_conflict`, reason `payment_not_capturable`).
+- `capture_mode` option on `checkoutCharge()` and `checkoutChargeEmbedded()`:
+  `'manual'` holds the money (card and PayPal) until `captureOneShot()` or
+  `cancelOneShot()`.
+
+### Changed
+- Documentation only: `cancelOneShot()` on a held payment (`capture_mode`
+  `manual`, `authorized`) releases the hold. The provider does that
+  asynchronously, so the payment may come back still `authorized` and
+  turns `canceled`, with `one_shot_payment.canceled`, once it confirms. While
+  a capture is being processed or has succeeded, for two minutes after one
+  was asked for, or when the provider refuses the release, it is a
+  `ConflictException` with reason `payment_not_cancelable` and the money stays held.
+
 ## [1.1.0] - 2026-12-09
 
 Requires `billkit-eu/billkit-php` ^1.3, which carries the API calls below.

@@ -205,6 +205,56 @@ final class OneShotTest extends TestCase
         self::assertSame('order-42-cancel', $request->getHeaderLine('Idempotency-Key'));
     }
 
+    public function test_checkout_charge_forwards_capture_mode(): void
+    {
+        $this->http
+            ->stage(200, ['id' => 'cus_1', 'object' => 'customer'])
+            ->stage(200, ['id' => 'osp_m', 'object' => 'one_shot_payment', 'capture_mode' => 'manual']);
+
+        $this->makeUser()->checkoutCharge(2500, 'EUR', 'paypal', [
+            'success_url' => 'https://app.test/ok',
+            'capture_mode' => 'manual',
+        ]);
+
+        self::assertArrayNotHasKey('capture_mode', $this->http->bodyOf($this->http->requests[0]));
+        self::assertSame('manual', $this->http->bodyOf($this->http->requests[1])['capture_mode']);
+    }
+
+    public function test_capture_one_shot_captures_in_full_with_no_body(): void
+    {
+        $this->http->stage(200, [
+            'id' => 'osp_1',
+            'object' => 'one_shot_payment',
+            'status' => 'authorized',
+            'capture_mode' => 'manual',
+        ]);
+
+        $payment = $this->makeUser()->captureOneShot('osp_1', ['idempotency_key' => 'order-42-capture']);
+
+        self::assertSame('authorized', $payment->status);
+        self::assertCount(1, $this->http->requests);
+        $request = $this->http->requests[0];
+        self::assertSame('POST', $request->getMethod());
+        self::assertStringEndsWith('/v1/checkout/one_shot/osp_1/capture', (string) $request->getUri());
+        self::assertSame('', (string) $request->getBody());
+        self::assertSame('order-42-capture', $request->getHeaderLine('Idempotency-Key'));
+    }
+
+    public function test_capture_one_shot_sends_a_partial_amount(): void
+    {
+        $this->http->stage(200, [
+            'id' => 'osp_1',
+            'object' => 'one_shot_payment',
+            'status' => 'authorized',
+            'amount_authorized_cents' => 2500,
+        ]);
+
+        $payment = $this->makeUser()->captureOneShot('osp_1', ['amount_cents' => 1200]);
+
+        self::assertSame(['amount_cents' => 1200], $this->http->bodyOf($this->http->requests[0]));
+        self::assertSame(2500, $payment->amount_authorized_cents);
+    }
+
     public function test_checkout_charge_embedded_forwards_payment_methods(): void
     {
         $this->http
@@ -290,5 +340,22 @@ final class OneShotTest extends TestCase
         self::assertSame('pay_9', $body['payment_id']);
         self::assertArrayNotHasKey('amount_cents', $body);
         self::assertArrayNotHasKey('one_shot_payment_id', $body);
+    }
+
+    public function test_capture_forwards_a_mistyped_option_instead_of_capturing_everything(): void
+    {
+        $this->http->stage(400, ['error' => ['type' => 'invalid_request_error', 'code' => 'parameter_unknown', 'param' => 'amount', 'message' => 'Unknown parameter.']]);
+
+        $user = $this->makeUser();
+        $user->forceFill(['billkit_customer_id' => 'cus_x'])->save();
+
+        try {
+            $user->captureOneShot('osp_1', ['amount' => 1500, 'idempotency_key' => 'cap-1']);
+            self::fail('A mistyped option was not refused.');
+        } catch (\BillKit\Exception\InvalidRequestException) {
+        }
+
+        self::assertCount(1, $this->http->requests);
+        self::assertSame(['amount' => 1500], $this->http->bodyOf($this->http->requests[0]));
     }
 }

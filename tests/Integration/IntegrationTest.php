@@ -27,6 +27,7 @@ final class IntegrationTest extends IntegrationTestCase
         'laravel.customer',
         'laravel.checkout',
         'laravel.charge_embedded',
+        'laravel.charge_capture',
         'laravel.subscription_sync',
         'laravel.subscription_actions',
         'laravel.paused_state',
@@ -126,6 +127,48 @@ final class IntegrationTest extends IntegrationTestCase
         self::assertIsString($payment->client_secret);
         self::assertStringStartsWith($payment->id . '_secret_', $payment->client_secret);
         self::assertSame($user->billkitId(), $payment->customer_id);
+    }
+
+    public function testLaravelChargeCapture(): void
+    {
+        $user = $this->makeUser();
+        $routeId = self::$tenant['mollie_route_id'];
+
+        $checkout = $user->checkoutCharge(5000, 'EUR', 'creditcard', ['capture_mode' => 'manual']);
+        $id = $checkout->id();
+        self::assertStringStartsWith('osp_', $id);
+        $providerPaymentId = LaravelHarness::paymentIdFromCheckoutUrl((string) $checkout->url());
+        LaravelHarness::settle($providerPaymentId, 'authorized');
+        LaravelHarness::deliverMollieWebhook($routeId, $providerPaymentId);
+
+        $held = LaravelHarness::get(self::$tenant['api_key'], '/v1/checkout/one_shot/' . $id);
+        self::assertSame('authorized', $held['status']);
+        self::assertSame('manual', $held['capture_mode']);
+        self::assertIsInt($held['capture_before']);
+        self::assertSame(5000, $held['amount_authorized_cents']);
+
+        // Mollie processes a capture asynchronously: still authorized, and a
+        // repeat for the same amount answers the same.
+        $captured = $user->captureOneShot($id, ['amount_cents' => 3000]);
+        self::assertSame('authorized', $captured->status);
+        self::assertSame('authorized', $user->captureOneShot($id, ['amount_cents' => 3000])->status);
+
+        $settled = LaravelHarness::settleCapture($providerPaymentId);
+        self::assertCount(1, $settled['captures']);
+        LaravelHarness::deliverMollieWebhook($routeId, $providerPaymentId);
+        $paid = LaravelHarness::get(self::$tenant['api_key'], '/v1/checkout/one_shot/' . $id);
+        self::assertSame('paid', $paid['status']);
+        self::assertSame(3000, $paid['amount_cents']);
+        self::assertSame(5000, $paid['amount_authorized_cents']);
+
+        // A second hold, released instead.
+        $second = $user->checkoutCharge(2000, 'EUR', 'creditcard', ['capture_mode' => 'manual']);
+        $secondProviderId = LaravelHarness::paymentIdFromCheckoutUrl((string) $second->url());
+        LaravelHarness::settle($secondProviderId, 'authorized');
+        LaravelHarness::deliverMollieWebhook($routeId, $secondProviderId);
+        $released = $user->cancelOneShot($second->id());
+        self::assertSame('canceled', $released->status);
+        self::assertIsInt($released->canceled_at);
     }
 
     public function testLaravelSubscriptionSync(): void
