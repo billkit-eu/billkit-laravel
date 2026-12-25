@@ -74,6 +74,31 @@ final class WebhookTest extends TestCase
         self::assertTrue($user->fresh()?->subscribed() ?? false);
     }
 
+    public function test_a_plan_change_webhook_syncs_the_new_price(): void
+    {
+        $user = $this->makeUser();
+        $user->forceFill(['billkit_customer_id' => 'cus_pc'])->save();
+
+        $this->postWebhook([
+            'id' => 'evt_pc',
+            'object' => 'event',
+            'type' => 'subscription.plan_changed',
+            'created' => time(),
+            'livemode' => false,
+            'data' => [
+                'id' => 'sub_pc',
+                'object' => 'subscription',
+                'customer_id' => 'cus_pc',
+                'price_id' => 'price_new',
+                'status' => 'active',
+                'renewal_state' => 'auto_renew',
+                'plan_change' => ['from_price_id' => 'price_old', 'to_price_id' => 'price_new'],
+            ],
+        ])->assertOk();
+
+        self::assertSame('price_new', Subscription::query()->where('billkit_id', 'sub_pc')->value('price_id'));
+    }
+
     public function test_subscription_canceled_webhook_updates_status(): void
     {
         $user = $this->makeUser();

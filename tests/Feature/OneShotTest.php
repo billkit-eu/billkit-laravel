@@ -205,6 +205,21 @@ final class OneShotTest extends TestCase
         self::assertSame('order-42-cancel', $request->getHeaderLine('Idempotency-Key'));
     }
 
+    public function test_checkout_charge_forwards_coupon_code(): void
+    {
+        $this->http
+            ->stage(200, ['id' => 'cus_1', 'object' => 'customer'])
+            ->stage(200, ['id' => 'osp_m', 'object' => 'one_shot_payment', 'coupon_id' => 'coup_1']);
+
+        $this->makeUser()->checkoutCharge(2500, 'EUR', 'paypal', [
+            'success_url' => 'https://app.test/ok',
+            'coupon_code' => 'SAVE20',
+        ]);
+
+        self::assertArrayNotHasKey('coupon_code', $this->http->bodyOf($this->http->requests[0]));
+        self::assertSame('SAVE20', $this->http->bodyOf($this->http->requests[1])['coupon_code']);
+    }
+
     public function test_checkout_charge_forwards_capture_mode(): void
     {
         $this->http

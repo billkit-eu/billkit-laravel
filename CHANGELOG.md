@@ -10,6 +10,22 @@ Versioned independently of the other SDKs; requires `billkit-eu/billkit-php`.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-25
+
+Requires `billkit-eu/billkit-php` ^1.5, which carries the API calls below.
+
+### Added
+
+- `coupon_code` option on `checkoutCharge()` and `checkoutChargeEmbedded()`:
+  takes a coupon off the amount before VAT. A coupon limited to specific prices,
+  or one that takes the whole amount off, is refused.
+- `Subscription::swapAtPeriodEnd($priceId)`: changes plan when the paid period
+  ends, charging nothing now, so it also covers downgrades that `swap()`
+  refuses. `cancelPendingSwap()` drops the change. Both re-sync the row, whose
+  `price_id` stays the current one until the change happens.
+- `swap()` works from a metered price to a flat one: the usage so far and the
+  first flat period are charged together.
+
 ## [1.2.0] - 2026-12-22
 
 Requires `billkit-eu/billkit-php` ^1.4, which carries the API calls below.
@@ -527,7 +543,9 @@ First public release.
   emergency logger rather than turning a logging typo into a 500 on every
   request that touches billing.
 
-[Unreleased]: https://github.com/billkit-eu/billkit-laravel/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/billkit-eu/billkit-laravel/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/billkit-eu/billkit-laravel/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/billkit-eu/billkit-laravel/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/billkit-eu/billkit-laravel/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/billkit-eu/billkit-laravel/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/billkit-eu/billkit-laravel/compare/v0.9.0...v1.0.0

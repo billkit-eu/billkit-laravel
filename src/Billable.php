@@ -316,12 +316,14 @@ trait Billable
      *
      * Options: ``success_url`` / ``cancel_url`` (else config defaults; a
      * route name or an absolute URL), ``description``, ``refund_window_days``, ``tax_behavior``, ``metadata``,
-     * ``capture_mode``, ``idempotency_key``. ``'capture_mode' => 'manual'``
-     * holds the money instead of taking it (``creditcard`` and ``paypal``
-     * only): the payment stops at ``authorized`` and you take it with
+     * ``capture_mode``, ``coupon_code``, ``idempotency_key``.
+     * ``'capture_mode' => 'manual'`` holds the money instead of taking it
+     * (``creditcard`` and ``paypal`` only): the payment stops at ``authorized`` and you take it with
      * {@see self::captureOneShot()} or release it with
-     * {@see self::cancelOneShot()}. ``metadata`` is attached to the payment only, never
-     * to the customer. ``email``/``name``/``country_code`` are used only when a
+     * {@see self::cancelOneShot()}. ``coupon_code`` takes a coupon off the
+     * amount before VAT, once, whatever its duration; a coupon limited to
+     * specific prices is refused. ``metadata`` is attached to the payment
+     * only, never to the customer. ``email``/``name``/``country_code`` are used only when a
      * BillKit customer must be created for this model.
      *
      * @param int                  $amountCents amount to charge, in the currency's minor unit
@@ -413,6 +415,7 @@ trait Billable
             // 'manual' holds the money until captureOneShot(); the API
             // refuses it for a method that cannot be held.
             'capture_mode' => $options['capture_mode'] ?? null,
+            'coupon_code' => $options['coupon_code'] ?? null,
             'metadata' => $options['metadata'] ?? null,
         ], static fn ($v): bool => $v !== null);
     }

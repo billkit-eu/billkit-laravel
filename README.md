@@ -248,6 +248,8 @@ $sub = $user->subscription();      // BillKit\Laravel\Subscription
 
 $sub->previewSwap('price_pro_yearly'); // quote the proration first (a PlanChangePreview)
 $sub->swap('price_pro_yearly', ['idempotency_key' => "swap-{$order->id}"]); // change plan
+$sub->swapAtPeriodEnd('price_basic'); // change plan when the paid period ends; charges nothing now
+$sub->cancelPendingSwap();            // drop that scheduled change
 $sub->cancel();                    // cancel at period end
 $sub->resume();                    // un-pause
 $sub->reactivate();                // undo a scheduled cancellation
@@ -264,8 +266,8 @@ return redirect($sub->updatePaymentMethod(route('billing')));
 return $sub->redirectToBillingPortal(route('billing'));
 ```
 
-`cancel()`, `pause()`, `resume()`, `reactivate()`, `swap()` and `previewSwap()`
-take the PHP client's request options as their last argument
+`cancel()`, `pause()`, `resume()`, `reactivate()`, `swap()`,
+`swapAtPeriodEnd()`, `cancelPendingSwap()` and `previewSwap()` take the PHP client's request options as their last argument
 (`['idempotency_key' => ...]`). The verbs re-sync the row from the response and
 dispatch `SubscriptionSynced` once the write is committed: inside your own
 `DB::transaction()` that is when your transaction commits, and never if it

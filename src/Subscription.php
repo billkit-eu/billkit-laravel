@@ -363,6 +363,32 @@ final class Subscription extends Model
     }
 
     /**
+     * Switch to another price when the paid period ends. Nothing is charged
+     * now, and the row keeps its `price_id` until the renewal. This is how to
+     * downgrade, and how to move to a metered price.
+     *
+     * @param array<string, mixed> $opts
+     */
+    public function swapAtPeriodEnd(string $priceId, array $opts = []): self
+    {
+        return $this->syncFromAction($this->client()->subscriptions->update(
+            $this->billkit_id,
+            ['target_price_id' => $priceId, 'apply_at' => 'period_end'],
+            $opts,
+        ));
+    }
+
+    /**
+     * Drop the switch {@see self::swapAtPeriodEnd()} scheduled, if there is one.
+     *
+     * @param array<string, mixed> $opts
+     */
+    public function cancelPendingSwap(array $opts = []): self
+    {
+        return $this->syncFromAction($this->client()->subscriptions->cancelPendingUpdate($this->billkit_id, [], $opts));
+    }
+
+    /**
      * Start a hosted re-authorisation of the payment mandate and return the
      * URL to send the customer to (the response's `checkout_url`). Mandate
      * re-authorisation is always a hosted redirect.

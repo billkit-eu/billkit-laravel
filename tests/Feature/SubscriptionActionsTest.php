@@ -43,6 +43,20 @@ final class SubscriptionActionsTest extends TestCase
         self::assertTrue($subscription->fresh()?->onGracePeriod() ?? false);
     }
 
+    public function test_swap_at_period_end_keeps_the_price_until_then(): void
+    {
+        $subscription = $this->makeSubscription('sub_pe');
+        $this->http->stage(200, ['id' => 'sub_pe', 'status' => 'active', 'price_id' => 'price_old']);
+
+        $subscription->swapAtPeriodEnd('price_new');
+
+        self::assertSame(
+            ['target_price_id' => 'price_new', 'apply_at' => 'period_end'],
+            $this->http->bodyOf($this->http->lastRequest()),
+        );
+        self::assertSame('price_old', $subscription->price_id);
+    }
+
     public function test_swap_sends_target_price_and_syncs(): void
     {
         $subscription = $this->makeSubscription('sub_2');
@@ -93,6 +107,7 @@ final class SubscriptionActionsTest extends TestCase
         yield 'pause' => ['pause', '/v1/subscriptions/sub_v/pause'];
         yield 'resume' => ['resume', '/v1/subscriptions/sub_v/resume'];
         yield 'reactivate' => ['reactivate', '/v1/subscriptions/sub_v/reactivate'];
+        yield 'cancelPendingSwap' => ['cancelPendingSwap', '/v1/subscriptions/sub_v/cancel_pending_update'];
     }
 
     /**
